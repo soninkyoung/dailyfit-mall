@@ -295,7 +295,7 @@ function measurementTable(measurement, scrollable = false) {
     <div class="size-table">
       <h4>실측 사이즈 (cm)</h4>
       ${scrollable ? `<div class="measurement-scroll" tabindex="0" role="region" aria-label="가로로 스크롤할 수 있는 실측표">${table}</div>` : table}
-      ${[measurement.legacyNote, measurement.method, measurement.tolerance].filter(Boolean).map((note) =>
+      ${[measurement.method, measurement.tolerance].filter(Boolean).map((note) =>
         `<p class="measurement-note">${escapeHtml(note)}</p>`
       ).join("")}
     </div>`;
@@ -304,26 +304,20 @@ function measurementTable(measurement, scrollable = false) {
 function numberedMeasurement(measurement, type) {
   const fields = measurementFields[type];
   if (!fields) return measurement;
-  const legacyLabels = new Set();
   const rows = measurement.rows.map(([size, values]) => {
     const measures = new Map(measurement.cols.map((column, index) => [column, values[index]]));
     const cells = fields.map(([label, legacyLabel]) => {
       const value = measures.get(label);
       if (String(value ?? "").trim()) return value;
       const legacy = measures.get(legacyLabel);
-      if (!String(legacy ?? "").trim()) return "—";
-      legacyLabels.add(legacyLabel);
-      return `${legacy}*`;
+      return String(legacy ?? "").trim() ? legacy : "—";
     });
     return [size, cells];
   });
   return {
     ...measurement,
     cols: fields.map(([label], index) => `${index + 1} ${label}`),
-    rows,
-    legacyNote: legacyLabels.size
-      ? `* 기존 실측표의 ${[...legacyLabels].map((label) => `‘${label}’`).join("·")} 값입니다. 기존 값의 측정 기준은 확인되지 않았습니다.`
-      : ""
+    rows
   };
 }
 
