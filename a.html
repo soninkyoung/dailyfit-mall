@@ -79,6 +79,25 @@
   .warn { font-size: 13px; color: #E5484D; margin: 4px 0 8px; }
   .sheet .bottom-bar { position: sticky; transform: none; left: 0; margin: 8px -16px 0; width: auto; }
 
+  /* 사이즈 안내 */
+  html.size-guide-open { overflow: hidden; }
+  .size-guide { inset: auto auto 0 50%; margin: 0; border: 0; color: inherit; background: #FFF; overscroll-behavior: contain; padding-bottom: max(20px, env(safe-area-inset-bottom)); }
+  .size-guide::backdrop { background: rgba(0,0,0,0.45); }
+  .size-guide .sheet-head { position: sticky; top: 0; z-index: 1; margin: 0 -16px 14px; padding: 4px 16px 8px; background: #FFF; }
+  .size-guide h2 { font-size: 17px; }
+  .size-guide-close { min-width: 44px; min-height: 44px; border-radius: 8px; }
+  .size-guide-close:focus-visible, .size-guide-tab:focus-visible, .measurement-scroll:focus-visible { outline: 2px solid #555; outline-offset: -2px; }
+  .model-info { background: #F7F5F2; border-radius: 8px; padding: 12px; font-size: 14px; }
+  .size-guide .size-table { margin: 20px 0 0; }
+  .measurement-scroll { overflow-x: auto; }
+  .measurement-scroll th, .measurement-scroll td { min-width: 66px; white-space: nowrap; padding-inline: 8px; }
+  .measurement-scroll th:first-child { position: sticky; left: 0; }
+  .measurement-scroll tbody th { background: #FFF; }
+  .measurement-scroll thead { background: #F7F7F7; }
+  .measurement-figure { margin: 20px 0 14px; text-align: center; }
+  .measurement-figure svg { display: block; width: min(100%, 235px); height: auto; margin: auto; }
+  .measurement-figure figcaption { margin-top: 4px; font-size: 12px; color: #666; }
+
   /* 장바구니 */
   .cart-item { display: flex; gap: 12px; padding: 16px; border-bottom: 1px solid #F0F0F0; }
   .cart-item .thumb { width: 84px; flex: none; }
@@ -104,6 +123,14 @@
 </head>
 <body>
 <div id="app"></div>
+<dialog id="size-guide" class="sheet size-guide" aria-labelledby="size-guide-title">
+  <div class="handle" aria-hidden="true"></div>
+  <div class="sheet-head">
+    <h2 id="size-guide-title">사이즈 안내</h2>
+    <button type="button" class="size-guide-close" autofocus>닫기</button>
+  </div>
+  <div id="size-guide-content"></div>
+</dialog>
 
 <script>
 // ===================================================
@@ -191,18 +218,46 @@ const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 const cartCount = () => state.cart.reduce((s, i) => s + i.qty, 0);
 const measurementStorageKey = "productMeasurements.v1";
 const measurementColumns = ["허리", "엉덩이", "허벅지", "밑위", "밑단", "총장"];
+const searchParams = new URLSearchParams(location.search);
+const abtGroup = searchParams.get("abt_group") === "control" ? "control" : "test";
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (character) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]
 );
 
-function approvedMeasurement(product) {
+const measurementFields = {
+  top: [
+    ["총장"], ["어깨너비", "어깨"], ["가슴단면", "가슴"], ["소매길이"],
+    ["밑단단면", "밑단"], ["소매부리단면"], ["암홀"]
+  ],
+  pants: [
+    ["총장"], ["허리단면", "허리"], ["엉덩이단면", "엉덩이"], ["허벅지단면", "허벅지"],
+    ["밑위"], ["밑단단면", "밑단"]
+  ]
+};
+
+function measurementType(product) {
+  if (product.shape === "pants") return "pants";
+  if (["tee", "shirt", "cardigan"].includes(product.shape)) return "top";
+  return null;
+}
+
+function approvedRecord(product) {
   try {
     const records = JSON.parse(localStorage.getItem(measurementStorageKey));
     const approved = Array.isArray(records) && records.find((record) => record?.item_id === product.id)?.approved;
-    if (approved?.status === "검수 완료" && !approved.initial && approved.item_id === product.id &&
-        Array.isArray(approved.sizes) && approved.sizes.length > 0 && approved.sizes.every((row) => row?.size)) {
-      const columns = new Set([...measurementColumns, ...(product.measure?.cols ?? [])]);
-      const cols = [...columns].filter((column) => approved.sizes.some((row) => String(row[column] ?? "").trim()));
+    if (approved?.status === "검수 완료" && !approved.initial && approved.item_id === product.id) return approved;
+  } catch {
+    // 저장 데이터에 접근할 수 없는 경우 상품의 기본 정보를 사용합니다.
+  }
+  return null;
+}
+
+function approvedMeasurement(product, approved) {
+  if (Array.isArray(approved?.sizes) && approved.sizes.length && approved.sizes.every((row) => row?.size)) {
+    const fields = measurementFields[measurementType(product)] ?? [];
+    const columns = new Set([...measurementColumns, ...(product.measure?.cols ?? []), ...fields.flat()]);
+    const cols = [...columns].filter((column) => approved.sizes.some((row) => String(row[column] ?? "").trim()));
+    if (cols.length) {
       return {
         cols,
         rows: approved.sizes.map((row) => [row.size, cols.map((column) => row[column])]),
@@ -210,8 +265,6 @@ function approvedMeasurement(product) {
         tolerance: approved.tolerance
       };
     }
-  } catch {
-    // 저장 데이터에 접근할 수 없는 경우 기본 실측 정보를 사용합니다.
   }
   return product.measure && {
     cols: product.measure.cols,
@@ -219,19 +272,93 @@ function approvedMeasurement(product) {
   };
 }
 
-function measurementTable(product) {
-  const measurement = approvedMeasurement(product);
+function productSizeInfo(product) {
+  const approved = approvedRecord(product);
+  const model = Object.hasOwn(approved ?? {}, "model") ? approved.model : product.model;
+  return {
+    measurement: approvedMeasurement(product, approved),
+    model: Number.isFinite(Number(model?.height)) && Number(model.height) > 0 &&
+      Number.isFinite(Number(model?.weight)) && Number(model.weight) > 0 && String(model?.size ?? "").trim()
+      ? model : null
+  };
+}
+
+function measurementTable(measurement, scrollable = false) {
   if (!measurement) return "";
+  const table = `<table aria-label="사이즈별 실측 정보 (cm)">
+      <thead><tr><th scope="col">사이즈</th>${measurement.cols.map((column) => `<th scope="col">${escapeHtml(column)}</th>`).join("")}</tr></thead>
+      <tbody>${measurement.rows.map(([size, values]) => `<tr>
+        ${scrollable ? `<th scope="row">${escapeHtml(size)}</th>` : `<td>${escapeHtml(size)}</td>`}
+        ${values.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("")}</tbody>
+    </table>`;
   return `
     <div class="size-table">
       <h4>실측 사이즈 (cm)</h4>
-      <table><tr><th>사이즈</th>${measurement.cols.map((column) => `<th>${escapeHtml(column)}</th>`).join("")}</tr>
-      ${measurement.rows.map(([size, values]) => `<tr><td>${escapeHtml(size)}</td>${values.map((value) => `<td>${escapeHtml(value)}</td>`).join("")}</tr>`).join("")}
-      </table>
-      ${[measurement.method, measurement.tolerance].filter(Boolean).map((note) =>
+      ${scrollable ? `<div class="measurement-scroll" tabindex="0" role="region" aria-label="가로로 스크롤할 수 있는 실측표">${table}</div>` : table}
+      ${[measurement.legacyNote, measurement.method, measurement.tolerance].filter(Boolean).map((note) =>
         `<p class="measurement-note">${escapeHtml(note)}</p>`
       ).join("")}
     </div>`;
+}
+
+function numberedMeasurement(measurement, type) {
+  const fields = measurementFields[type];
+  if (!fields) return measurement;
+  const legacyLabels = new Set();
+  const rows = measurement.rows.map(([size, values]) => {
+    const measures = new Map(measurement.cols.map((column, index) => [column, values[index]]));
+    const cells = fields.map(([label, legacyLabel]) => {
+      const value = measures.get(label);
+      if (String(value ?? "").trim()) return value;
+      const legacy = measures.get(legacyLabel);
+      if (!String(legacy ?? "").trim()) return "—";
+      legacyLabels.add(legacyLabel);
+      return `${legacy}*`;
+    });
+    return [size, cells];
+  });
+  return {
+    ...measurement,
+    cols: fields.map(([label], index) => `${index + 1} ${label}`),
+    rows,
+    legacyNote: legacyLabels.size
+      ? `* 기존 실측표의 ${[...legacyLabels].map((label) => `‘${label}’`).join("·")} 값입니다. 기존 값의 측정 기준은 확인되지 않았습니다.`
+      : ""
+  };
+}
+
+const analyticsKey = "dailyfit.analytics.v1";
+
+function analyticsId(key, scope) {
+  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  try {
+    const storage = window[scope];
+    const existing = storage.getItem(key);
+    if (existing) return existing;
+    storage.setItem(key, id);
+  } catch {
+    // 저장 공간을 사용할 수 없는 경우 현재 페이지에서만 식별값을 사용합니다.
+  }
+  return id;
+}
+
+const analyticsUser = analyticsId("dailyfit.user.v1", "localStorage");
+const analyticsSession = analyticsId("dailyfit.session.v1", "sessionStorage");
+
+function track(event, productId, size) {
+  const entry = {
+    event, item_id: productId, user_id: analyticsUser, session_id: analyticsSession,
+    abt_group: abtGroup, timestamp: new Date().toISOString()
+  };
+  if (size) entry.size = size;
+  try {
+    // 실습 이벤트는 현재 브라우저 탭에만 기록합니다.
+    const saved = JSON.parse(sessionStorage.getItem(analyticsKey) ?? "[]");
+    const entries = Array.isArray(saved) ? saved.slice(-299) : [];
+    sessionStorage.setItem(analyticsKey, JSON.stringify([...entries, entry]));
+  } catch {
+    // 로그 저장 실패는 상품 탐색이나 구매 흐름을 막지 않습니다.
+  }
 }
 
 function go(page, productId) {
@@ -239,6 +366,7 @@ function go(page, productId) {
   if (productId) state.productId = productId;
   state.sheetOpen = false; state.selectedSize = null; state.warn = false;
   render(); window.scrollTo(0, 0);
+  if (page === "detail") track("pdp_view", state.productId);
 }
 
 function toast(msg) {
@@ -300,6 +428,7 @@ function HomePage() {
 // ===================================================
 function DetailPage() {
   const p = findProduct(state.productId);
+  const sizeInfo = productSizeInfo(p);
   const detailImages = Array.from({ length: 12 }, (_, i) => `<div class="detail-img">상세 이미지 ${i + 1}/12</div>`).join("");
   return `${topBar(true)}
     <div class="hero">${productImage(p, 220)}<span class="counter">1/5</span></div>
@@ -310,9 +439,15 @@ function DetailPage() {
       ${priceRow(p)}
       <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
     </div>
-    <div class="tabs"><span class="tab on">상품정보</span><span class="tab">리뷰 ${p.reviews}</span><span class="tab">문의</span></div>
+    <div class="tabs">
+      <span class="tab on">상품정보</span>
+      ${abtGroup === "test" ? `<button type="button" class="tab size-guide-tab" id="size-guide-tab"
+        aria-haspopup="dialog" aria-controls="size-guide" aria-expanded="false"
+        ${sizeInfo.measurement || sizeInfo.model ? "" : "hidden"} onclick="openSizeGuide()">사이즈</button>` : ""}
+      <span class="tab">리뷰 ${p.reviews}</span><span class="tab">문의</span>
+    </div>
     ${detailImages}
-    <div id="measurements">${measurementTable(p)}</div>
+    ${abtGroup === "control" ? `<div id="measurements">${measurementTable(sizeInfo.measurement)}</div>` : ""}
     <p class="notice">배송: 결제 후 1~3일 이내 출고 · 교환/반품: 수령 후 7일 이내 신청 가능</p>
     <div class="bottom-bar">
       <button class="heart" aria-label="찜하기">♡</button>
@@ -321,12 +456,106 @@ function DetailPage() {
     ${state.sheetOpen ? OptionSheet(p) : ""}`;
 }
 
+function measurementDiagram(product, type) {
+  const shortSleeve = product.shape === "tee";
+  let outline;
+  let seams;
+  let dimensions;
+  if (type === "pants") {
+    outline = "M96 36H204L218 111L226 252H164L150 134L136 252H74L82 111Z";
+    seams = "M94 50Q150 60 207 50M150 36V100Q150 112 137 112M102 51Q102 75 90 78M198 51Q198 75 211 78";
+    dimensions = [
+      [53, 36, 53, 252, 53, 143], [96, 22, 204, 22, 150, 22], [87, 86, 213, 86, 232, 86],
+      [152, 142, 220, 142, 239, 142], [150, 38, 150, 131, 150, 61], [164, 268, 226, 268, 195, 268]
+    ];
+  } else {
+    outline = shortSleeve
+      ? "M113 52Q103 48 85 59L48 104L76 126L96 100V224Q150 231 204 224V100L224 126L252 104L215 59Q197 48 187 52Q150 78 113 52Z"
+      : "M113 52Q105 48 85 59L49 202L78 208L96 113V224Q150 231 204 224V113L222 208L251 202L215 59Q195 48 187 52Q150 78 113 52Z";
+    seams = "M112 55Q150 87 188 55";
+    dimensions = [
+      [27, 51, 27, 228, 27, 140], [85, 36, 215, 36, 150, 36], [96, 126, 204, 126, 150, 126],
+      shortSleeve ? [220, 61, 259, 102, 261, 66] : [224, 62, 261, 196, 263, 124],
+      [96, 246, 204, 246, 150, 246],
+      shortSleeve ? [225, 136, 253, 114, 265, 145] : [224, 223, 252, 217, 269, 224],
+      [85, 59, 96, 102, 71, 80]
+    ];
+  }
+
+  const label = type === "pants" ? "바지 실측 위치" : "상의 실측 위치";
+  return `<figure class="measurement-figure">
+    <svg viewBox="0 0 300 284" aria-hidden="true" focusable="false">
+      <defs><marker id="measurement-arrow" markerWidth="5" markerHeight="5" refX="4" refY="2.5" orient="auto-start-reverse">
+        <path d="M0 0L5 2.5L0 5Z" fill="#777"/>
+      </marker></defs>
+      <path d="${outline}" fill="#F7F5F2" stroke="#222" stroke-width="2" stroke-linejoin="round"/>
+      <path d="${seams}" fill="none" stroke="#999" stroke-width="1.2"/>
+      ${dimensions.map(([x1, y1, x2, y2, x, y], index) => `<g>
+        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#777" stroke-width="1.2"
+          marker-start="url(#measurement-arrow)" marker-end="url(#measurement-arrow)"/>
+        <rect x="${x - 9}" y="${y - 9}" width="18" height="18" rx="3" fill="#222"/>
+        <text x="${x}" y="${y + 0.5}" text-anchor="middle" dominant-baseline="middle" fill="#FFF" font-size="12" font-weight="700">${index + 1}</text>
+      </g>`).join("")}
+    </svg>
+    <figcaption>${label} · 도식의 번호는 아래 실측표와 같습니다.</figcaption>
+  </figure>`;
+}
+
+const sizeGuide = document.getElementById("size-guide");
+const sizeGuideContent = document.getElementById("size-guide-content");
+let sizeGuideScroll = 0;
+
+function renderSizeGuide(product, { measurement, model }) {
+  const type = measurementType(product);
+  const modelText = model
+    ? `모델 ${escapeHtml(model.height)}cm · ${escapeHtml(model.weight)}kg · ${escapeHtml(model.size)} 착용`
+    : "모델: 정보 없음";
+  sizeGuideContent.innerHTML = `
+    <p class="model-info">${modelText}</p>
+    ${measurement ? `${type ? measurementDiagram(product, type) : ""}
+      ${measurementTable(numberedMeasurement(measurement, type), true)}` : ""}`;
+}
+
+function openSizeGuide() {
+  if (sizeGuide.open) return;
+  const product = findProduct(state.productId);
+  const info = productSizeInfo(product);
+  if (!info.measurement && !info.model) return;
+  renderSizeGuide(product, info);
+  sizeGuideScroll = window.scrollY;
+  document.documentElement.classList.add("size-guide-open");
+  document.getElementById("size-guide-tab").setAttribute("aria-expanded", "true");
+  sizeGuide.showModal();
+  sizeGuide.scrollTop = 0;
+  track("pdp_size_tab_click", product.id);
+}
+
+sizeGuide.querySelector(".size-guide-close").addEventListener("click", () => sizeGuide.close());
+sizeGuide.addEventListener("click", (event) => {
+  if (event.target !== sizeGuide) return;
+  const bounds = sizeGuide.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top ||
+      event.clientY > bounds.bottom) sizeGuide.close();
+});
+sizeGuide.addEventListener("close", () => {
+  document.documentElement.classList.remove("size-guide-open");
+  window.scrollTo(0, sizeGuideScroll);
+  const tab = document.getElementById("size-guide-tab");
+  tab?.setAttribute("aria-expanded", "false");
+  if (tab && !tab.hidden) tab.focus({ preventScroll: true });
+});
+
 // ===================================================
 // 6. 옵션 시트 (구매하기 → 사이즈 선택)
 // ===================================================
 function openSheet() { state.sheetOpen = true; render(); }
 function closeSheet() { state.sheetOpen = false; state.selectedSize = null; state.warn = false; render(); }
-function pickSize(size) { state.selectedSize = size; state.warn = false; render(); }
+function pickSize(size) {
+  state.selectedSize = size;
+  state.warn = false;
+  track("size_select", state.productId, size);
+  render();
+}
 
 function OptionSheet(p) {
   return `<div class="dim" onclick="closeSheet()"></div>
@@ -350,6 +579,7 @@ function addToCart(buyNow) {
   if (!state.selectedSize) { state.warn = true; render(); return; }
   const item = state.cart.find((i) => i.id === state.productId && i.size === state.selectedSize);
   if (item) item.qty += 1; else state.cart.push({ id: state.productId, size: state.selectedSize, qty: 1 });
+  track("add_to_cart", state.productId, state.selectedSize);
   if (buyNow) { go("cart"); return; }
   closeSheet(); toast("장바구니에 담았어요");
 }
@@ -395,14 +625,22 @@ function render() {
   const pages = { home: HomePage, detail: DetailPage, cart: CartPage, done: DonePage };
   document.getElementById("app").innerHTML = pages[state.page]();
 }
-const requestedProduct = findProduct(new URLSearchParams(location.search).get("item_id"));
+const requestedProduct = findProduct(searchParams.get("item_id"));
 if (requestedProduct) go("detail", requestedProduct.id);
 else render();
 
 window.addEventListener("storage", (event) => {
-  if (state.page === "detail" && (event.key === measurementStorageKey || event.key === null)) {
-    document.getElementById("measurements").innerHTML = measurementTable(findProduct(state.productId));
-  }
+  if (state.page !== "detail" || (event.key !== measurementStorageKey && event.key !== null)) return;
+  const product = findProduct(state.productId);
+  const info = productSizeInfo(product);
+  const measurements = document.getElementById("measurements");
+  if (measurements) measurements.innerHTML = measurementTable(info.measurement);
+  const tab = document.getElementById("size-guide-tab");
+  if (!tab) return;
+  tab.hidden = !info.measurement && !info.model;
+  if (!sizeGuide.open) return;
+  if (tab.hidden) sizeGuide.close();
+  else renderSizeGuide(product, info);
 });
 </script>
 </body>
