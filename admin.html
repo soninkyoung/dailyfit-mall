@@ -50,6 +50,12 @@
     .help { margin: 0 0 10px; }
     .size-row { border: 1px solid #d9e2e8; padding: 16px; border-radius: 10px; margin-bottom: 10px; }
     .size-row h3 { font-size: 1rem; margin: 0 0 10px; }
+    .custom-scroll { overflow-x: auto; margin-bottom: 8px; }
+    .custom-table { width: 100%; min-width: 300px; border-collapse: collapse; text-align: left; }
+    .custom-table th, .custom-table td { padding: 8px 4px; vertical-align: top; border-bottom: 1px solid #d9e2e8; }
+    .custom-table th:first-child { width: 36%; }
+    .custom-table button { padding-inline: 8px; white-space: nowrap; }
+    #add-custom { margin-bottom: 14px; }
     .legacy-summary { padding: 0; list-style: none; }
     .legacy-summary li { margin-bottom: 4px; }
     .return-note { padding: 10px 12px; background: #fee8e4; color: #782a23; border-radius: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -92,7 +98,7 @@
       <section class="panel" aria-labelledby="editor-title">
         <h2 id="editor-title">실측·모델 정보 검수</h2>
         <form id="lookup" class="lookup">
-          <label>상품 번호(item_id)
+          <label>상품 번호
             <input id="item-id" required autocomplete="off" aria-describedby="item-error">
           </label>
           <button type="submit">상품 확인</button>
@@ -108,10 +114,19 @@
           <p id="return-note" class="return-note" hidden></p>
           <fieldset>
             <legend>판매 사이즈별 실측 (cm)</legend>
-            <label class="section-choice" id="measurement-choice"><input id="edit-measurement" type="checkbox">실측 정보 등록·수정</label>
+            <label class="section-choice"><input id="edit-measurement" type="checkbox">실측 정보 등록·수정</label>
             <p class="help" id="measurement-help"></p>
             <div id="rows"></div>
-            <div class="notes" id="measurement-notes">
+            <div id="custom-measurements" hidden>
+              <div class="custom-scroll">
+                <table class="custom-table" aria-label="자유 입력 실측 정보">
+                  <thead><tr><th scope="col">실측 항목명</th><th scope="col">사이즈 정보</th><th scope="col">관리</th></tr></thead>
+                  <tbody id="custom-rows"></tbody>
+                </table>
+              </div>
+              <button id="add-custom" type="button">항목 추가</button>
+            </div>
+            <div class="notes">
               <label>측정 기준 (선택)<textarea id="method" rows="2"></textarea></label>
               <label>측정 오차 안내 (선택)<textarea id="tolerance" rows="2"></textarea></label>
             </div>
@@ -148,6 +163,13 @@
       <div class="measurements"></div>
     </div>
   </template>
+  <template id="custom-template">
+    <tr>
+      <td><input data-custom-label aria-label="실측 항목명" required></td>
+      <td><textarea data-custom-value aria-label="사이즈 정보" rows="2" required></textarea></td>
+      <td><button type="button" data-remove-custom aria-label="실측 항목 삭제">삭제</button></td>
+    </tr>
+  </template>
   <script>
     const storageKey = 'productMeasurements.v1';
     const states = { empty: '미입력', pending: '검수 대기', approved: '검수 완료', returned: '수정 요청' };
@@ -157,23 +179,24 @@
     };
     // 상품 번호, 판매 사이즈, 초기 승인값은 a.html의 상품 데이터와 동일합니다.
     const catalog = [
-      { id: 'denim', name: '와이드 데님 팬츠', type: 'pants', sizes: ['S', 'M', 'L'],
+      { id: 'denim', number: '1001', name: '와이드 데님 팬츠', type: 'pants', sizes: ['S', 'M', 'L'],
         cols: ['허리', '허벅지', '밑위', '총장'], rows: [[72, 31, 28, 100], [76, 32.5, 29, 101], [80, 34, 30, 102]],
         model: { height: 168, weight: 54, size: 'M' } },
-      { id: 'tee', name: '베이직 반팔 티셔츠', type: 'top', sizes: ['S', 'M', 'L'],
+      { id: 'tee', number: '1002', name: '베이직 반팔 티셔츠', type: 'top', sizes: ['S', 'M', 'L'],
         cols: ['어깨', '가슴', '총장'], rows: [[44, 50, 66], [46, 53, 68], [48, 56, 70]] },
-      { id: 'shirt', name: '오버핏 린넨 셔츠', type: 'top', sizes: ['M', 'L'],
+      { id: 'shirt', number: '1003', name: '오버핏 린넨 셔츠', type: 'top', sizes: ['M', 'L'],
         model: { height: 172, weight: 56, size: 'M' } },
-      { id: 'cardigan', name: '울 블렌드 니트 가디건', type: 'top', sizes: ['FREE'],
+      { id: 'cardigan', number: '1004', name: '울 블렌드 니트 가디건', type: 'top', sizes: ['FREE'],
         cols: ['어깨', '가슴', '총장'], rows: [[50, 58, 64]],
         model: { height: 166, weight: 50, size: 'FREE' } },
-      { id: 'skirt', name: '코튼 롱 스커트', sizes: ['S', 'M'] },
-      { id: 'bag', name: '캔버스 숄더백', sizes: ['ONE SIZE'] }
+      { id: 'skirt', number: '1005', name: '코튼 롱 스커트', type: 'custom', sizes: ['S', 'M'] },
+      { id: 'bag', number: '1006', name: '캔버스 숄더백', type: 'custom', sizes: ['ONE SIZE'] }
     ];
     const get = id => document.getElementById(id);
     const form = get('editor');
     const products = get('products');
     const rows = get('rows');
+    const customRows = get('custom-rows');
     const itemNumber = get('item-id');
     const modelInputs = [get('height'), get('weight'), get('model-size')];
     const notes = [get('method'), get('tolerance')];
@@ -234,20 +257,39 @@
       return draft?.review ?? { measurement: Boolean(draft), model: false };
     }
 
+    function customEntries(data) {
+      if (Array.isArray(data?.customMeasurements)) return data.customMeasurements;
+      const byLabel = new Map();
+      for (const row of data?.sizes ?? []) {
+        for (const [label, value] of Object.entries(row)) {
+          if (label === 'size' || !text(value)) continue;
+          if (!byLabel.has(label)) byLabel.set(label, []);
+          byLabel.get(label).push(text(row.size) + ' ' + text(value) + 'cm');
+        }
+      }
+      return Array.from(byLabel, ([label, values]) => ({ label, value: values.join(' / ') }));
+    }
+
+    function validMeasurements(item, draft) {
+      if (item.type === 'custom') {
+        const entries = customEntries(draft);
+        return entries.length > 0 && entries.every(entry => text(entry?.label) && text(entry?.value));
+      }
+      const fields = fieldsFor(item);
+      if (!fields.length || draft.sizes?.length !== item.sizes.length) return false;
+      return item.sizes.every(size => {
+        const values = draft.sizes.find(row => row.size === size);
+        return values && fields.every((label, index) =>
+          validCm(values[label]) || (!fieldRequired(item, index) && !text(values[label]))
+        );
+      });
+    }
+
     function reviewIsValid(item, draft) {
       if (!draft) return false;
       const review = reviewSections(draft);
       if (!review.measurement && !review.model) return false;
-      if (review.measurement) {
-        const fields = fieldsFor(item);
-        if (!fields.length || draft.sizes?.length !== item.sizes.length) return false;
-        for (const size of item.sizes) {
-          const values = draft.sizes.find(row => row.size === size);
-          if (!values || !fields.every((label, index) =>
-            validCm(values[label]) || (!fieldRequired(item, index) && !text(values[label]))
-          )) return false;
-        }
-      }
+      if (review.measurement && !validMeasurements(item, draft)) return false;
       return !review.model || (
         positive(draft.model?.height) && positive(draft.model?.weight) && Boolean(text(draft.model?.size))
       );
@@ -262,6 +304,10 @@
           size: row.dataset.size,
           ...Object.fromEntries(Array.from(row.querySelectorAll('input'), input => [input.dataset.field, text(input.value)]))
         })),
+        ...(item.type === 'custom' ? { customMeasurements: Array.from(customRows.children, row => ({
+          label: text(row.querySelector('[data-custom-label]').value),
+          value: text(row.querySelector('[data-custom-value]').value)
+        })) } : {}),
         model: { height, weight, size },
         review: { measurement: get('edit-measurement').checked, model: get('edit-model').checked }
       };
@@ -278,7 +324,7 @@
       const editMeasurement = editable && data.review.measurement;
       const editModel = editable && data.review.model;
       const canReview = reviewing && reviewIsValid(item, record.draft);
-      get('edit-measurement').disabled = !editable || !fieldsFor(item).length;
+      get('edit-measurement').disabled = !editable;
       get('edit-model').disabled = !editable;
 
       for (const input of rows.querySelectorAll('input')) {
@@ -286,6 +332,12 @@
         input.disabled = !editMeasurement;
         input.setAttribute('aria-invalid', String(invalid));
         input.nextElementSibling.hidden = !invalid;
+      }
+      get('add-custom').disabled = !editable;
+      for (const input of customRows.querySelectorAll('input, textarea')) input.disabled = !editMeasurement;
+      for (const button of customRows.querySelectorAll('button')) {
+        button.hidden = !author || pending;
+        button.disabled = !editMeasurement;
       }
       for (const note of notes) note.disabled = !editMeasurement;
       for (const input of modelInputs) input.disabled = !editModel;
@@ -321,7 +373,7 @@
         button.dataset.itemId = item.id;
         if (selected === item.id) button.setAttribute('aria-current', 'true');
         name.textContent = item.name;
-        id.textContent = item.id;
+        id.textContent = '상품번호 ' + item.number;
         status.className = 'status';
         status.dataset.state = record.status;
         status.textContent = record.status;
@@ -331,15 +383,25 @@
       }));
     }
 
+    function addCustomRow(entry = {}) {
+      const row = get('custom-template').content.firstElementChild.cloneNode(true);
+      row.querySelector('[data-custom-label]').value = entry?.label ?? '';
+      row.querySelector('[data-custom-value]').value = entry?.value ?? '';
+      customRows.append(row);
+      return row;
+    }
+
     function renderMeasurements(item, data, approved, draft) {
       const fields = fieldsFor(item);
-      get('measurement-choice').hidden = !fields.length;
-      get('measurement-notes').hidden = !fields.length;
+      const custom = item.type === 'custom';
+      get('custom-measurements').hidden = !custom;
+      customRows.replaceChildren();
+      if (custom) customEntries(data).forEach(addCustomRow);
       get('measurement-help').textContent = item.type === 'top'
         ? '판매 사이즈마다 1~4번은 필수, 5~7번은 선택입니다.'
         : item.type === 'pants'
           ? '판매 사이즈마다 1~6번을 모두 입력해주세요.'
-          : '이 상품에서는 모델 착용 정보를 등록할 수 있습니다.';
+          : '항목을 추가하고 실측 항목명과 사이즈 정보를 입력해주세요. 예) S 64cm / M 68cm';
       rows.replaceChildren();
       for (const [sizeIndex, size] of (fields.length ? item.sizes : []).entries()) {
         const values = data?.sizes?.find(row => row.size === size);
@@ -371,7 +433,7 @@
       legacy.replaceChildren();
       const previous = draft && !draft.review ? draft : approved;
       const label = previous === draft ? '이전 양식 입력값' : '기존 승인값';
-      for (const values of previous?.sizes ?? []) {
+      for (const values of (custom ? [] : previous?.sizes ?? [])) {
         const extras = Object.entries(values).filter(([key, value]) => key !== 'size' && !fields.includes(key) && text(value));
         if (!extras.length) continue;
         const entry = document.createElement('li');
@@ -404,7 +466,7 @@
       get('draft-note').hidden = !draft || record.status !== states.approved;
       get('return-note').textContent = record.returnReason ? '반려 사유 · ' + record.returnReason : '';
       get('return-note').hidden = !record.returnReason;
-      get('edit-measurement').checked = review.measurement && Boolean(fieldsFor(item).length);
+      get('edit-measurement').checked = review.measurement;
       get('edit-model').checked = review.model;
       notes[0].value = measurement?.method ?? '';
       notes[1].value = measurement?.tolerance ?? '';
@@ -416,7 +478,7 @@
 
     function selectProduct(id) {
       selected = id;
-      itemNumber.value = id;
+      itemNumber.value = currentItem()?.number ?? '';
       itemNumber.removeAttribute('aria-invalid');
       get('item-error').hidden = true;
       get('message').textContent = '';
@@ -479,7 +541,10 @@
         const base = { ...initialData(item), ...record.approved };
         next.approved = {
           item_id: item.id, name: item.name, status,
-          sizes: review.measurement ? draft.sizes : base.sizes,
+          sizes: review.measurement ? (item.type === 'custom' ? [] : draft.sizes) : base.sizes,
+          ...(item.type === 'custom' ? {
+            customMeasurements: review.measurement ? customEntries(draft) : base.customMeasurements
+          } : {}),
           method: review.measurement ? draft.method : base.method,
           tolerance: review.measurement ? draft.tolerance : base.tolerance,
           model: review.model ? draft.model : base.model
@@ -512,7 +577,8 @@
     get('lookup').addEventListener('submit', event => {
       event.preventDefault();
       const id = text(itemNumber.value);
-      if (catalog.some(item => item.id === id)) selectProduct(id);
+      const item = catalog.find(entry => entry.number === id || entry.id === id);
+      if (item) selectProduct(item.id);
       else {
         selectProduct('');
         itemNumber.value = id;
@@ -527,6 +593,20 @@
     get('author').addEventListener('click', () => chooseRole(true));
     get('reviewer').addEventListener('click', () => chooseRole(false));
     form.addEventListener('input', controls);
+    get('add-custom').addEventListener('click', () => {
+      if (get('add-custom').disabled) return;
+      get('edit-measurement').checked = true;
+      const row = addCustomRow();
+      controls();
+      row.querySelector('input').focus();
+    });
+    customRows.addEventListener('click', event => {
+      const button = event.target.closest('[data-remove-custom]');
+      if (!button || button.disabled) return;
+      button.closest('tr').remove();
+      controls();
+      get('add-custom').focus();
+    });
     get('save-draft').addEventListener('click', () => saveDraft(false));
     form.addEventListener('submit', event => {
       event.preventDefault();
