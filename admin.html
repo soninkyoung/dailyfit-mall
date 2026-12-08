@@ -35,6 +35,12 @@
     textarea { resize: vertical; }
     [readonly], input:disabled, textarea:disabled { background: #f3f6f8; opacity: 1; color: #354955; }
     [aria-invalid="true"] { border-color: #ae3228; }
+    .measurements input:enabled[aria-invalid="true"],
+    .custom-table :is(input, textarea):enabled[aria-invalid="true"] { background: #fff0ee; }
+    .measurement-deadline { margin: 0 0 16px; padding: 10px 12px; border: 1px solid #e9d5ad; border-radius: 8px; background: #fff7e6; }
+    .measurement-deadline[data-expired="true"] { border-color: #efc3bd; background: #fff0ee; }
+    .measurement-deadline p { margin: 4px 0; }
+    .measurement-deadline ul { padding-left: 22px; margin: 4px 0; }
     .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); align-items: start; gap: 16px; }
     .product-list { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
     .product-option { display: grid; justify-items: start; width: 100%; text-align: left; overflow-wrap: anywhere; }
@@ -112,6 +118,12 @@
           </div>
           <p id="draft-note" class="message" hidden>임시 저장된 수정 내용은 검수 요청 후 승인되면 반영됩니다.</p>
           <p id="return-note" class="return-note" hidden></p>
+          <section id="measurement-deadline" class="measurement-deadline" aria-labelledby="deadline-state" hidden>
+            <strong id="deadline-state"></strong>
+            <p>보완 마감일 · <time datetime="2027-02-25">2027년 2월 25일</time></p>
+            <p class="help">유예 시작 · <time datetime="2026-12-25">2026년 12월 25일</time></p>
+            <ul id="measurement-gaps" aria-label="판매 사이즈별 보완 항목"></ul>
+          </section>
           <fieldset>
             <legend>판매 사이즈별 실측 (cm)</legend>
             <label class="section-choice"><input id="edit-measurement" type="checkbox">실측 정보 등록·수정</label>
@@ -172,10 +184,15 @@
   </template>
   <script>
     const storageKey = 'productMeasurements.v1';
+    const graceEndsAt = Date.parse('2027-02-26T00:00:00+09:00');
     const states = { empty: '미입력', pending: '검수 대기', approved: '검수 완료', returned: '수정 요청' };
     const fieldsByType = {
       top: ['총장', '어깨너비', '가슴단면', '소매길이', '밑단단면', '소매부리단면', '암홀'],
       pants: ['총장', '허리단면', '엉덩이단면', '허벅지단면', '밑위', '밑단단면']
+    };
+    const legacyLabels = {
+      어깨너비: '어깨', 가슴단면: '가슴', 허리단면: '허리', 엉덩이단면: '엉덩이',
+      허벅지단면: '허벅지', 밑단단면: '밑단'
     };
     // 상품 번호, 판매 사이즈, 초기 승인값은 a.html의 상품 데이터와 동일합니다.
     const catalog = [
@@ -257,6 +274,36 @@
       return draft?.review ?? { measurement: Boolean(draft), model: false };
     }
 
+    function approvedValue(row, label) {
+      return text(row?.[label]) || text(row?.[legacyLabels[label]]);
+    }
+
+    function measurementGaps(item, approved) {
+      const fields = fieldsFor(item);
+      const sizes = approved?.sizes ?? [];
+      if (!fields.length || !sizes.some(row => Object.entries(row).some(([key, value]) => key !== 'size' && text(value)))) return [];
+      return item.sizes.map(size => {
+        const row = sizes.find(entry => entry.size === size);
+        const missing = fields.filter((label, index) => fieldRequired(item, index) && !validCm(approvedValue(row, label)));
+        return { size, missing };
+      }).filter(({ missing }) => missing.length);
+    }
+
+    function renderMeasurementDeadline(item, approved) {
+      const gaps = item ? measurementGaps(item, approved) : [];
+      const section = get('measurement-deadline');
+      section.hidden = !gaps.length;
+      if (!gaps.length) return;
+      const expired = Date.now() >= graceEndsAt;
+      section.dataset.expired = String(expired);
+      get('deadline-state').textContent = expired ? '유예 종료' : '보완 필요';
+      get('measurement-gaps').replaceChildren(...gaps.map(({ size, missing }) => {
+        const item = document.createElement('li');
+        item.textContent = size + ' · ' + missing.join(', ');
+        return item;
+      }));
+    }
+
     function customEntries(data) {
       if (Array.isArray(data?.customMeasurements)) return data.customMeasurements;
       const byLabel = new Map();
@@ -328,13 +375,17 @@
       get('edit-model').disabled = !editable;
 
       for (const input of rows.querySelectorAll('input')) {
-        const invalid = data.review.measurement && Boolean(text(input.value)) && !validCm(input.value);
+        const value = text(input.value);
+        const invalid = data.review.measurement && Boolean(value) && !validCm(value);
         input.disabled = !editMeasurement;
-        input.setAttribute('aria-invalid', String(invalid));
+        input.setAttribute('aria-invalid', String(editMeasurement && (invalid || (input.required && !value))));
         input.nextElementSibling.hidden = !invalid;
       }
       get('add-custom').disabled = !editable;
-      for (const input of customRows.querySelectorAll('input, textarea')) input.disabled = !editMeasurement;
+      for (const input of customRows.querySelectorAll('input, textarea')) {
+        input.disabled = !editMeasurement;
+        input.setAttribute('aria-invalid', String(editMeasurement && !text(input.value)));
+      }
       for (const button of customRows.querySelectorAll('button')) {
         button.hidden = !author || pending;
         button.disabled = !editMeasurement;
@@ -378,6 +429,11 @@
         status.dataset.state = record.status;
         status.textContent = record.status;
         button.append(name, id, status);
+        if (measurementGaps(item, record.approved).length) {
+          const deadline = document.createElement('small');
+          deadline.textContent = Date.now() >= graceEndsAt ? '유예 종료' : '보완 필요';
+          button.append(deadline);
+        }
         entry.append(button);
         return entry;
       }));
@@ -417,7 +473,7 @@
           label.textContent = (index + 1) + ' ' + key + (input.required ? ' (필수)' : ' (선택)');
           input.dataset.field = key;
           input.inputMode = 'decimal';
-          input.value = values?.[key] ?? '';
+          input.value = data === draft ? values?.[key] ?? '' : approvedValue(values, key);
           error.id = 'measurement-error-' + sizeIndex + '-' + index;
           error.className = 'error';
           error.textContent = '숫자(cm)로 입력해주세요';
@@ -434,7 +490,10 @@
       const previous = draft && !draft.review ? draft : approved;
       const label = previous === draft ? '이전 양식 입력값' : '기존 승인값';
       for (const values of (custom ? [] : previous?.sizes ?? [])) {
-        const extras = Object.entries(values).filter(([key, value]) => key !== 'size' && !fields.includes(key) && text(value));
+        const extras = Object.entries(values).filter(([key, value]) =>
+          key !== 'size' && !fields.includes(key) && text(value) &&
+          (previous === draft || !fields.some(field => legacyLabels[field] === key))
+        );
         if (!extras.length) continue;
         const entry = document.createElement('li');
         entry.textContent = label + ' (' + values.size + ') · ' + extras.map(([key, value]) => key + ' ' + value + 'cm').join(' · ');
@@ -455,6 +514,7 @@
       if (form.hidden) return;
 
       const approved = record.approved;
+      renderMeasurementDeadline(item, approved);
       const draft = record.draft;
       const review = reviewSections(draft);
       const base = { ...initialData(item), ...approved };
@@ -643,6 +703,17 @@
 
     refreshRecords();
     render();
+
+    function refreshDeadlineAtCutoff() {
+      const remaining = graceEndsAt - Date.now();
+      if (remaining <= 0) {
+        renderProducts();
+        renderMeasurementDeadline(currentItem(), current()?.approved);
+      } else {
+        setTimeout(refreshDeadlineAtCutoff, Math.min(remaining, 2 ** 31 - 1));
+      }
+    }
+    if (Date.now() < graceEndsAt) refreshDeadlineAtCutoff();
   </script>
 </body>
 </html>

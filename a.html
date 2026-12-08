@@ -221,6 +221,8 @@ const salePrice = (p) => Math.round(p.price * (100 - p.discount) / 100 / 100) * 
 const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 const cartCount = () => state.cart.reduce((s, i) => s + i.qty, 0);
 const measurementStorageKey = "productMeasurements.v1";
+// The grace period includes all of February 25 in Korea.
+const graceEndsAt = Date.parse("2027-02-26T00:00:00+09:00");
 const measurementColumns = ["허리", "엉덩이", "허벅지", "밑위", "밑단", "총장"];
 const searchParams = new URLSearchParams(location.search);
 const abtGroup = searchParams.get("abt_group") === "control" ? "control" : "test";
@@ -282,8 +284,10 @@ function productSizeInfo(product) {
   const custom = Array.isArray(approved?.customMeasurements)
     ? approved.customMeasurements.filter(row => String(row?.label ?? "").trim() && String(row?.value ?? "").trim())
     : [];
+  const measurement = custom.length ? null : approvedMeasurement(product, approved);
+  const expired = Date.now() >= graceEndsAt && measurement && !hasRequiredMeasurements(product, measurement);
   return {
-    measurement: custom.length ? null : approvedMeasurement(product, approved),
+    measurement: expired ? null : measurement,
     custom,
     method: approved?.method,
     tolerance: approved?.tolerance,
@@ -345,6 +349,19 @@ function numberedMeasurement(measurement, type) {
     cols: fields.map(([label], index) => `${index + 1} ${label}`),
     rows
   };
+}
+
+function hasRequiredMeasurements(product, measurement) {
+  const type = measurementType(product);
+  if (!type) return true;
+  const requiredCount = type === "pants" ? measurementFields.pants.length : 4;
+  const rows = new Map(numberedMeasurement(measurement, type).rows);
+  return product.sizes.every(({ size }) => {
+    const values = rows.get(size);
+    return values && values.slice(0, requiredCount).every(value =>
+      /^(?:\d+|\d*\.\d+)$/.test(String(value).trim()) && Number(value) >= 1 && Number(value) <= 200
+    );
+  });
 }
 
 const analyticsKey = "dailyfit.analytics.v1";
@@ -652,8 +669,8 @@ const requestedProduct = findProduct(searchParams.get("item_id"));
 if (requestedProduct) go("detail", requestedProduct.id);
 else render();
 
-window.addEventListener("storage", (event) => {
-  if (state.page !== "detail" || (event.key !== measurementStorageKey && event.key !== null)) return;
+function refreshCustomerMeasurements() {
+  if (state.page !== "detail") return;
   const product = findProduct(state.productId);
   const info = productSizeInfo(product);
   const measurements = document.getElementById("measurements");
@@ -664,7 +681,18 @@ window.addEventListener("storage", (event) => {
   if (!sizeGuide.open) return;
   if (tab.hidden) sizeGuide.close();
   else renderSizeGuide(product, info);
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === measurementStorageKey || event.key === null) refreshCustomerMeasurements();
 });
+
+function refreshAtGraceCutoff() {
+  const remaining = graceEndsAt - Date.now();
+  if (remaining <= 0) refreshCustomerMeasurements();
+  else setTimeout(refreshAtGraceCutoff, Math.min(remaining, 2 ** 31 - 1));
+}
+if (Date.now() < graceEndsAt) refreshAtGraceCutoff();
 </script>
 </body>
 </html>
