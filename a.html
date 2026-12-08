@@ -282,13 +282,15 @@ function productSizeInfo(product) {
   const approved = approvedRecord(product);
   const model = Object.hasOwn(approved ?? {}, "model") ? approved.model : product.model;
   const custom = Array.isArray(approved?.customMeasurements)
-    ? approved.customMeasurements.filter(row => String(row?.label ?? "").trim() && String(row?.value ?? "").trim())
+    ? approved.customMeasurements.filter(row => String(row?.label ?? "").trim() &&
+      (String(row?.value ?? "").trim() || product.sizes.some(({ size }) => String(row?.values?.[size] ?? "").trim())))
     : [];
   const measurement = custom.length ? null : approvedMeasurement(product, approved);
   const expired = Date.now() >= graceEndsAt && measurement && !hasRequiredMeasurements(product, measurement);
   return {
     measurement: expired ? null : measurement,
     custom,
+    customSizes: product.sizes.map(({ size }) => size),
     method: approved?.method,
     tolerance: approved?.tolerance,
     model: Number.isFinite(Number(model?.height)) && Number(model.height) > 0 &&
@@ -301,13 +303,17 @@ function hasSizeInfo({ measurement, model, custom }) {
   return Boolean(measurement || model || custom.length);
 }
 
-function customMeasurementTable({ custom, method, tolerance }) {
+function customMeasurementTable({ custom, customSizes, method, tolerance }) {
   if (!custom.length) return "";
+  const bySize = custom.some(row => row.values);
+  const headers = bySize ? customSizes : ["사이즈 정보"];
   return `<div class="size-table custom-measurement">
-    <h4>실측 사이즈</h4>
+    <h4>${bySize ? "실측표 (cm)" : "실측 사이즈"}</h4>
     <table aria-label="자유 입력 실측 정보">
-      <thead><tr><th scope="col">실측 항목명</th><th scope="col">사이즈 정보</th></tr></thead>
-      <tbody>${custom.map(({ label, value }) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join("")}</tbody>
+      <thead><tr><th scope="col">실측 항목명</th>${headers.map(size => `<th scope="col">${escapeHtml(size)}</th>`).join("")}</tr></thead>
+      <tbody>${custom.map(({ label, value, values }) => `<tr><th scope="row">${escapeHtml(label)}</th>
+        ${bySize && values ? customSizes.map(size => `<td>${escapeHtml(values[size] || "—")}</td>`).join("")
+          : `<td colspan="${headers.length}">${escapeHtml(value)}</td>`}</tr>`).join("")}</tbody>
     </table>
     ${[method, tolerance].filter(Boolean).map(note => `<p class="measurement-note">${escapeHtml(note)}</p>`).join("")}
   </div>`;
