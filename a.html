@@ -44,6 +44,7 @@
   .info .origin { font-size: 13px; color: #AAA; text-decoration: line-through; margin-top: 10px; }
   .info .price-row { font-size: 20px; margin-top: 2px; }
   .info .rv { font-size: 13px; color: #666; margin-top: 8px; }
+  .info .product-number { font-size: 13px; color: #666; margin-top: 4px; }
   .tabs { display: flex; border-bottom: 1px solid #EEE; position: sticky; top: 52px; background: #FFF; z-index: 4; }
   .tab { flex: 1; padding: 13px 0; font-size: 14px; color: #888; text-align: center; }
   .tab.on { color: #111; font-weight: 700; border-bottom: 2px solid #111; }
@@ -94,6 +95,9 @@
   .measurement-scroll th:first-child { position: sticky; left: 0; }
   .measurement-scroll tbody th { background: #FFF; }
   .measurement-scroll thead { background: #F7F7F7; }
+  .custom-measurement th, .custom-measurement td { padding: 9px 8px; text-align: left; overflow-wrap: anywhere; }
+  .custom-measurement th { width: 38%; }
+  .custom-measurement td { white-space: pre-line; }
   .measurement-figure { margin: 20px 0 14px; text-align: center; }
   .measurement-figure svg { display: block; width: min(100%, 235px); height: auto; margin: auto; }
   .measurement-figure figcaption { margin-top: 4px; font-size: 12px; color: #666; }
@@ -140,7 +144,7 @@
 // ===================================================
 const PRODUCTS = [
   {
-    id: "denim", category: "하의", brand: "데일리핏 스탠다드", name: "와이드 데님 팬츠",
+    id: "denim", number: "1001", category: "하의", brand: "데일리핏 스탠다드", name: "와이드 데님 팬츠",
     price: 49900, discount: 20, rating: 4.6, reviews: 128, shape: "pants", color: "#4A6A9A",
     sizes: [{ size: "S", stock: "있음" }, { size: "M", stock: "있음" }, { size: "L", stock: "품절 임박" }],
     measure: { cols: ["허리", "허벅지", "밑위", "총장"], rows: { S: [72, 31, 28, 100], M: [76, 32.5, 29, 101], L: [80, 34, 30, 102] } },
@@ -154,7 +158,7 @@ const PRODUCTS = [
     exchangeFree: true
   },
   {
-    id: "tee", category: "상의", brand: "데일리핏 스탠다드", name: "베이직 반팔 티셔츠",
+    id: "tee", number: "1002", category: "상의", brand: "데일리핏 스탠다드", name: "베이직 반팔 티셔츠",
     price: 19900, discount: 10, rating: 4.7, reviews: 312, shape: "tee", color: "#F4F1EA",
     sizes: [{ size: "S", stock: "있음" }, { size: "M", stock: "있음" }, { size: "L", stock: "있음" }],
     measure: { cols: ["어깨", "가슴", "총장"], rows: { S: [44, 50, 66], M: [46, 53, 68], L: [48, 56, 70] } },
@@ -163,7 +167,7 @@ const PRODUCTS = [
     exchangeFree: true
   },
   {
-    id: "shirt", category: "상의", brand: "데일리핏", name: "오버핏 린넨 셔츠",
+    id: "shirt", number: "1003", category: "상의", brand: "데일리핏", name: "오버핏 린넨 셔츠",
     price: 39900, discount: 15, rating: 4.5, reviews: 64, shape: "shirt", color: "#D9E2EC",
     sizes: [{ size: "M", stock: "있음" }, { size: "L", stock: "있음" }],
     measure: null, model: { height: 172, weight: 56, size: "M" },
@@ -171,7 +175,7 @@ const PRODUCTS = [
     exchangeFree: true
   },
   {
-    id: "cardigan", category: "아우터", brand: "데일리핏", name: "울 블렌드 니트 가디건",
+    id: "cardigan", number: "1004", category: "아우터", brand: "데일리핏", name: "울 블렌드 니트 가디건",
     price: 59900, discount: 25, rating: 4.8, reviews: 87, shape: "cardigan", color: "#B9A48A",
     sizes: [{ size: "FREE", stock: "있음" }],
     measure: { cols: ["어깨", "가슴", "총장"], rows: { FREE: [50, 58, 64] } }, model: { height: 166, weight: 50, size: "FREE" },
@@ -179,7 +183,7 @@ const PRODUCTS = [
     exchangeFree: false
   },
   {
-    id: "skirt", category: "하의", brand: "데일리핏", name: "코튼 롱 스커트",
+    id: "skirt", number: "1005", category: "하의", brand: "데일리핏", name: "코튼 롱 스커트",
     price: 34900, discount: 0, rating: 4.4, reviews: 41, shape: "skirt", color: "#2F3A2F",
     sizes: [{ size: "S", stock: "있음" }, { size: "M", stock: "품절" }],
     measure: null, model: null,
@@ -187,7 +191,7 @@ const PRODUCTS = [
     exchangeFree: true
   },
   {
-    id: "bag", category: "가방", brand: "데일리핏 데일리", name: "캔버스 숄더백",
+    id: "bag", number: "1006", category: "가방", brand: "데일리핏 데일리", name: "캔버스 숄더백",
     price: 29900, discount: 30, rating: 4.6, reviews: 205, shape: "bag", color: "#E3D7C1",
     sizes: [{ size: "ONE SIZE", stock: "있음" }],
     measure: null, model: null, sizeReview: null,
@@ -217,6 +221,8 @@ const salePrice = (p) => Math.round(p.price * (100 - p.discount) / 100 / 100) * 
 const findProduct = (id) => PRODUCTS.find((p) => p.id === id);
 const cartCount = () => state.cart.reduce((s, i) => s + i.qty, 0);
 const measurementStorageKey = "productMeasurements.v1";
+// The grace period includes all of February 25 in Korea.
+const graceEndsAt = Date.parse("2027-02-26T00:00:00+09:00");
 const measurementColumns = ["허리", "엉덩이", "허벅지", "밑위", "밑단", "총장"];
 const searchParams = new URLSearchParams(location.search);
 const abtGroup = searchParams.get("abt_group") === "control" ? "control" : "test";
@@ -275,12 +281,36 @@ function approvedMeasurement(product, approved) {
 function productSizeInfo(product) {
   const approved = approvedRecord(product);
   const model = Object.hasOwn(approved ?? {}, "model") ? approved.model : product.model;
+  const custom = Array.isArray(approved?.customMeasurements)
+    ? approved.customMeasurements.filter(row => String(row?.label ?? "").trim() && String(row?.value ?? "").trim())
+    : [];
+  const measurement = custom.length ? null : approvedMeasurement(product, approved);
+  const expired = Date.now() >= graceEndsAt && measurement && !hasRequiredMeasurements(product, measurement);
   return {
-    measurement: approvedMeasurement(product, approved),
+    measurement: expired ? null : measurement,
+    custom,
+    method: approved?.method,
+    tolerance: approved?.tolerance,
     model: Number.isFinite(Number(model?.height)) && Number(model.height) > 0 &&
       Number.isFinite(Number(model?.weight)) && Number(model.weight) > 0 && String(model?.size ?? "").trim()
       ? model : null
   };
+}
+
+function hasSizeInfo({ measurement, model, custom }) {
+  return Boolean(measurement || model || custom.length);
+}
+
+function customMeasurementTable({ custom, method, tolerance }) {
+  if (!custom.length) return "";
+  return `<div class="size-table custom-measurement">
+    <h4>실측 사이즈</h4>
+    <table aria-label="자유 입력 실측 정보">
+      <thead><tr><th scope="col">실측 항목명</th><th scope="col">사이즈 정보</th></tr></thead>
+      <tbody>${custom.map(({ label, value }) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join("")}</tbody>
+    </table>
+    ${[method, tolerance].filter(Boolean).map(note => `<p class="measurement-note">${escapeHtml(note)}</p>`).join("")}
+  </div>`;
 }
 
 function measurementTable(measurement, scrollable = false) {
@@ -321,6 +351,19 @@ function numberedMeasurement(measurement, type) {
   };
 }
 
+function hasRequiredMeasurements(product, measurement) {
+  const type = measurementType(product);
+  if (!type) return true;
+  const requiredCount = type === "pants" ? measurementFields.pants.length : 4;
+  const rows = new Map(numberedMeasurement(measurement, type).rows);
+  return product.sizes.every(({ size }) => {
+    const values = rows.get(size);
+    return values && values.slice(0, requiredCount).every(value =>
+      /^(?:\d+|\d*\.\d+)$/.test(String(value).trim()) && Number(value) >= 1 && Number(value) <= 200
+    );
+  });
+}
+
 const analyticsKey = "dailyfit.analytics.v1";
 
 function analyticsId(key, scope) {
@@ -341,7 +384,8 @@ const analyticsSession = analyticsId("dailyfit.session.v1", "sessionStorage");
 
 function track(event, productId, size) {
   const entry = {
-    event, item_id: productId, user_id: analyticsUser, session_id: analyticsSession,
+    event, item_id: productId, item_number: findProduct(productId)?.number,
+    user_id: analyticsUser, session_id: analyticsSession,
     abt_group: abtGroup, timestamp: new Date().toISOString()
   };
   if (size) entry.size = size;
@@ -432,16 +476,17 @@ function DetailPage() {
       ${p.discount ? `<p class="origin">${won(p.price)}</p>` : ""}
       ${priceRow(p)}
       <p class="rv">★ ${p.rating} · 리뷰 ${p.reviews}</p>
+      <p class="product-number">상품번호 ${p.number}</p>
     </div>
     <div class="tabs">
       <span class="tab on">상품정보</span>
       ${abtGroup === "test" ? `<button type="button" class="tab size-guide-tab" id="size-guide-tab"
         aria-haspopup="dialog" aria-controls="size-guide" aria-expanded="false"
-        ${sizeInfo.measurement || sizeInfo.model ? "" : "hidden"} onclick="openSizeGuide()">사이즈</button>` : ""}
+        ${hasSizeInfo(sizeInfo) ? "" : "hidden"} onclick="openSizeGuide()">사이즈</button>` : ""}
       <span class="tab">리뷰 ${p.reviews}</span><span class="tab">문의</span>
     </div>
     ${detailImages}
-    ${abtGroup === "control" ? `<div id="measurements">${measurementTable(sizeInfo.measurement)}</div>` : ""}
+    ${abtGroup === "control" ? `<div id="measurements">${measurementTable(sizeInfo.measurement)}${customMeasurementTable(sizeInfo)}</div>` : ""}
     <p class="notice">배송: 결제 후 1~3일 이내 출고 · 교환/반품: 수령 후 7일 이내 신청 가능</p>
     <div class="bottom-bar">
       <button class="heart" aria-label="찜하기">♡</button>
@@ -499,7 +544,8 @@ const sizeGuide = document.getElementById("size-guide");
 const sizeGuideContent = document.getElementById("size-guide-content");
 let sizeGuideScroll = 0;
 
-function renderSizeGuide(product, { measurement, model }) {
+function renderSizeGuide(product, info) {
+  const { measurement, model } = info;
   const type = measurementType(product);
   const modelText = model
     ? `모델 ${escapeHtml(model.height)}cm · ${escapeHtml(model.weight)}kg · ${escapeHtml(model.size)} 착용`
@@ -507,14 +553,14 @@ function renderSizeGuide(product, { measurement, model }) {
   sizeGuideContent.innerHTML = `
     <p class="model-info">${modelText}</p>
     ${measurement ? `${type ? measurementDiagram(product, type) : ""}
-      ${measurementTable(numberedMeasurement(measurement, type), true)}` : ""}`;
+      ${measurementTable(numberedMeasurement(measurement, type), true)}` : customMeasurementTable(info)}`;
 }
 
 function openSizeGuide() {
   if (sizeGuide.open) return;
   const product = findProduct(state.productId);
   const info = productSizeInfo(product);
-  if (!info.measurement && !info.model) return;
+  if (!hasSizeInfo(info)) return;
   renderSizeGuide(product, info);
   sizeGuideScroll = window.scrollY;
   document.documentElement.classList.add("size-guide-open");
@@ -623,19 +669,30 @@ const requestedProduct = findProduct(searchParams.get("item_id"));
 if (requestedProduct) go("detail", requestedProduct.id);
 else render();
 
-window.addEventListener("storage", (event) => {
-  if (state.page !== "detail" || (event.key !== measurementStorageKey && event.key !== null)) return;
+function refreshCustomerMeasurements() {
+  if (state.page !== "detail") return;
   const product = findProduct(state.productId);
   const info = productSizeInfo(product);
   const measurements = document.getElementById("measurements");
-  if (measurements) measurements.innerHTML = measurementTable(info.measurement);
+  if (measurements) measurements.innerHTML = measurementTable(info.measurement) + customMeasurementTable(info);
   const tab = document.getElementById("size-guide-tab");
   if (!tab) return;
-  tab.hidden = !info.measurement && !info.model;
+  tab.hidden = !hasSizeInfo(info);
   if (!sizeGuide.open) return;
   if (tab.hidden) sizeGuide.close();
   else renderSizeGuide(product, info);
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.key === measurementStorageKey || event.key === null) refreshCustomerMeasurements();
 });
+
+function refreshAtGraceCutoff() {
+  const remaining = graceEndsAt - Date.now();
+  if (remaining <= 0) refreshCustomerMeasurements();
+  else setTimeout(refreshAtGraceCutoff, Math.min(remaining, 2 ** 31 - 1));
+}
+if (Date.now() < graceEndsAt) refreshAtGraceCutoff();
 </script>
 </body>
 </html>
