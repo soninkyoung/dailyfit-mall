@@ -57,11 +57,16 @@
     .size-row { border: 1px solid #d9e2e8; padding: 16px; border-radius: 10px; margin-bottom: 10px; }
     .size-row h3 { font-size: 1rem; margin: 0 0 10px; }
     .custom-scroll { overflow-x: auto; margin-bottom: 8px; }
-    .custom-table { width: 100%; min-width: 300px; border-collapse: collapse; text-align: left; }
+    .custom-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .custom-header h3 { margin: 0; font-size: 1.05rem; }
+    .custom-table { width: 100%; min-width: 368px; table-layout: fixed; border-collapse: collapse; text-align: left; }
     .custom-table th, .custom-table td { padding: 8px 4px; vertical-align: top; border-bottom: 1px solid #d9e2e8; }
-    .custom-table th:first-child { width: 36%; }
+    .custom-table thead { background: #f3f6f8; }
+    .custom-table th, .custom-table td { padding-inline: 8px; }
+    .custom-table th:last-child { width: 76px; }
     .custom-table button { padding-inline: 8px; white-space: nowrap; }
-    #add-custom { margin-bottom: 14px; }
+    .custom-table .help { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .legacy-summary { padding: 0; list-style: none; }
     .legacy-summary li { margin-bottom: 4px; }
     .return-note { padding: 10px 12px; background: #fee8e4; color: #782a23; border-radius: 8px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -125,18 +130,21 @@
             <ul id="measurement-gaps" aria-label="판매 사이즈별 보완 항목"></ul>
           </section>
           <fieldset>
-            <legend>판매 사이즈별 실측 (cm)</legend>
+            <legend id="measurement-legend">판매 사이즈별 실측 (cm)</legend>
             <label class="section-choice"><input id="edit-measurement" type="checkbox">실측 정보 등록·수정</label>
             <p class="help" id="measurement-help"></p>
             <div id="rows"></div>
             <div id="custom-measurements" hidden>
+              <div class="custom-header">
+                <h3>실측표 (cm)</h3>
+                <button id="add-custom" type="button">항목 추가</button>
+              </div>
               <div class="custom-scroll">
                 <table class="custom-table" aria-label="자유 입력 실측 정보">
-                  <thead><tr><th scope="col">실측 항목명</th><th scope="col">사이즈 정보</th><th scope="col">관리</th></tr></thead>
+                  <thead><tr id="custom-columns"></tr></thead>
                   <tbody id="custom-rows"></tbody>
                 </table>
               </div>
-              <button id="add-custom" type="button">항목 추가</button>
             </div>
             <div class="notes">
               <label>측정 기준 (선택)<textarea id="method" rows="2"></textarea></label>
@@ -178,7 +186,6 @@
   <template id="custom-template">
     <tr>
       <td><input data-custom-label aria-label="실측 항목명" required></td>
-      <td><textarea data-custom-value aria-label="사이즈 정보" rows="2" required></textarea></td>
       <td><button type="button" data-remove-custom aria-label="실측 항목 삭제">삭제</button></td>
     </tr>
   </template>
@@ -317,10 +324,31 @@
       return Array.from(byLabel, ([label, values]) => ({ label, value: values.join(' / ') }));
     }
 
+    function customValues(item, entry) {
+      if (entry?.values) return entry.values;
+      const original = text(entry?.value);
+      if (!original) return {};
+      if (item.sizes.length === 1 && !original.includes('\n')) {
+        const [size] = item.sizes;
+        const prefix = size + ' ';
+        return { [size]: original.startsWith(prefix) ? text(original.slice(prefix.length)) : original };
+      }
+      const values = {};
+      for (const part of original.split(/\s*(?:\/|\r?\n)\s*/)) {
+        const size = item.sizes.find(label => part.startsWith(label + ' ') || part.startsWith(label + ':'));
+        if (!size || Object.hasOwn(values, size)) return {};
+        values[size] = text(part.slice(size.length).replace(/^\s*:/, ''));
+      }
+      return item.sizes.every(size => values[size]) ? values : {};
+    }
+
     function validMeasurements(item, draft) {
       if (item.type === 'custom') {
         const entries = customEntries(draft);
-        return entries.length > 0 && entries.every(entry => text(entry?.label) && text(entry?.value));
+        return entries.length > 0 && entries.every(entry => {
+          const values = customValues(item, entry);
+          return text(entry?.label) && item.sizes.every(size => text(values[size]));
+        });
       }
       const fields = fieldsFor(item);
       if (!fields.length || draft.sizes?.length !== item.sizes.length) return false;
@@ -353,7 +381,10 @@
         })),
         ...(item.type === 'custom' ? { customMeasurements: Array.from(customRows.children, row => ({
           label: text(row.querySelector('[data-custom-label]').value),
-          value: text(row.querySelector('[data-custom-value]').value)
+          values: Object.fromEntries(Array.from(row.querySelectorAll('[data-custom-size]'), input =>
+            [input.dataset.customSize, text(input.value)]
+          )),
+          ...(row.dataset.legacyValue ? { value: row.dataset.legacyValue } : {})
         })) } : {}),
         model: { height, weight, size },
         review: { measurement: get('edit-measurement').checked, model: get('edit-model').checked }
@@ -439,10 +470,26 @@
       }));
     }
 
-    function addCustomRow(entry = {}) {
+    function addCustomRow(item, entry = {}) {
       const row = get('custom-template').content.firstElementChild.cloneNode(true);
       row.querySelector('[data-custom-label]').value = entry?.label ?? '';
-      row.querySelector('[data-custom-value]').value = entry?.value ?? '';
+      const values = customValues(item, entry);
+      if (text(entry?.value) && !item.sizes.every(size => text(values[size]))) {
+        row.dataset.legacyValue = entry.value;
+        const previous = document.createElement('p');
+        previous.className = 'help';
+        previous.textContent = '기존 입력값 · ' + entry.value;
+        row.cells[0].append(previous);
+      }
+      for (const size of item.sizes) {
+        const cell = row.insertCell(row.cells.length - 1);
+        const input = document.createElement('input');
+        input.required = true;
+        input.dataset.customSize = size;
+        input.setAttribute('aria-label', size + ' 실측값');
+        input.value = values[size] ?? '';
+        cell.append(input);
+      }
       customRows.append(row);
       return row;
     }
@@ -450,14 +497,24 @@
     function renderMeasurements(item, data, approved, draft) {
       const fields = fieldsFor(item);
       const custom = item.type === 'custom';
+      get('measurement-legend').classList.toggle('visually-hidden', custom);
       get('custom-measurements').hidden = !custom;
       customRows.replaceChildren();
-      if (custom) customEntries(data).forEach(addCustomRow);
+      if (custom) {
+        get('custom-columns').replaceChildren(...['실측 항목명', ...item.sizes, ''].map(label => {
+          const column = document.createElement('th');
+          column.scope = 'col';
+          column.textContent = label;
+          if (!label) column.setAttribute('aria-label', '관리');
+          return column;
+        }));
+        customEntries(data).forEach(entry => addCustomRow(item, entry));
+      }
       get('measurement-help').textContent = item.type === 'top'
         ? '판매 사이즈마다 1~4번은 필수, 5~7번은 선택입니다.'
         : item.type === 'pants'
           ? '판매 사이즈마다 1~6번을 모두 입력해주세요.'
-          : '항목을 추가하고 실측 항목명과 사이즈 정보를 입력해주세요. 예) S 64cm / M 68cm';
+          : '항목을 추가하고 판매 사이즈별 실측값을 각각 입력해주세요.';
       rows.replaceChildren();
       for (const [sizeIndex, size] of (fields.length ? item.sizes : []).entries()) {
         const values = data?.sizes?.find(row => row.size === size);
@@ -603,7 +660,9 @@
           item_id: item.id, name: item.name, status,
           sizes: review.measurement ? (item.type === 'custom' ? [] : draft.sizes) : base.sizes,
           ...(item.type === 'custom' ? {
-            customMeasurements: review.measurement ? customEntries(draft) : base.customMeasurements
+            customMeasurements: review.measurement
+              ? customEntries(draft).map(entry => ({ label: entry.label, values: customValues(item, entry) }))
+              : base.customMeasurements
           } : {}),
           method: review.measurement ? draft.method : base.method,
           tolerance: review.measurement ? draft.tolerance : base.tolerance,
@@ -656,7 +715,7 @@
     get('add-custom').addEventListener('click', () => {
       if (get('add-custom').disabled) return;
       get('edit-measurement').checked = true;
-      const row = addCustomRow();
+      const row = addCustomRow(currentItem());
       controls();
       row.querySelector('input').focus();
     });
